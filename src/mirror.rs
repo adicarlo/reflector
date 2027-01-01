@@ -385,7 +385,30 @@ mod tests {
     #[test]
     fn latest_capture() {
         let m = mock_mirror();
-        assert!(m.latest_capture().is_some());
+        let c = m.latest_capture().unwrap();
+        eprintln!("capture path: {}", c.path.display());
+        assert!(c.path.exists(), "capture path exists");
+
+        // mock_src_config names the capture after today's UTC midnight
+        let now = SystemTime::now();
+        let day_ago = now - Duration::from_secs(60 * 60 * 24);
+        let derived = m.pathmaker.path_to_systime(&c.path).unwrap();
+
+        assert!(
+            day_ago < derived && derived <= now,
+            "time derived from filename '{}' should be within the last day ({} .. {})",
+            display_systime(&derived),
+            display_systime(&day_ago),
+            display_systime(&now)
+        );
+
+        assert_eq!(
+            c.time,
+            derived,
+            "capture time {} should match time derived from filename {}",
+            display_systime(&c.time),
+            display_systime(&derived)
+        );
     }
 
     #[test]

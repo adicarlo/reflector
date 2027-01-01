@@ -15,24 +15,20 @@ use super::{FileList, TimeList};
 use chrono::{DateTime, Utc};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 pub trait PathMaker {
     fn time_to_filename(&self, time: &DateTime<Utc>) -> OsString;
     fn filename_to_time(&self, filename: &OsStr) -> Result<DateTime<Utc>, PathMakerError>;
 
     fn filename_to_systime(&self, filename: &OsStr) -> Result<SystemTime, PathMakerError> {
-        match self.filename_to_time(filename) {
-            Ok(time) => {
-                let since: u64 = time.timestamp().try_into().unwrap();
-                let dur = Duration::new(since, 0);
-                let st = SystemTime::now();
-                match st.checked_sub(dur) {
-                    Some(st) => Ok(st),
-                    None => Err(ImpossibleTimestamp(since)),
-                }
-            }
-            Err(e) => Err(e),
+        self.filename_to_time(filename).map(SystemTime::from)
+    }
+
+    fn path_to_systime(&self, path: &PathBuf) -> Result<SystemTime, PathMakerError> {
+        match path.file_name() {
+            Some(f) => self.filename_to_systime(&f),
+            _ => Err(PathMakerError::NoFileNameErr),
         }
     }
 
