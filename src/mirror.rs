@@ -389,21 +389,25 @@ mod tests {
         eprintln!("capture path: {}", c.path.display());
         assert!(c.path.exists(), "capture path exists");
 
-        let ago = SystemTime::now() - Duration::from_secs(60);
-        m.pathmaker.path_to_systime(&c.path).unwrap();
+        // mock_src_config names the capture after today's UTC midnight
+        let now = SystemTime::now();
+        let day_ago = now - Duration::from_secs(60 * 60 * 24);
+        let derived = m.pathmaker.path_to_systime(&c.path).unwrap();
 
         assert!(
-            ago < c.time,
-            "derived filename to time '{}' should be no older than {}",
-            display_systime(&c.time),
-            display_systime(&ago)
+            day_ago < derived && derived <= now,
+            "time derived from filename '{}' should be within the last day ({} .. {})",
+            display_systime(&derived),
+            display_systime(&day_ago),
+            display_systime(&now)
         );
 
-        assert!(
-            ago < c.time,
-            "capture time {} should be no older than {}",
+        assert_eq!(
+            c.time,
+            derived,
+            "capture time {} should match time derived from filename {}",
             display_systime(&c.time),
-            display_systime(&ago)
+            display_systime(&derived)
         );
     }
 
