@@ -1,0 +1,40 @@
+# reflector config: copy to ~/.config/reflector/config.toml or
+# /etc/reflector/config.toml, or pass -c FILE.
+# Times are in seconds.
+
+# relative `local` dirs are joined onto this
+store_root = "/disk/scratch/sat"
+
+# loops = 1            # loop periods to fill; -l adds one
+# max_downloads = 3    # stop after N download attempts (debugging); -n N
+
+[[sources]]
+name        = "Solar Data Observatory"
+abbrev      = "sdo"
+remote      = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
+local       = "sdo"
+pathmaker   = { kind = "sdo", suffix = "_1024_0094.ogv" }
+period      = 86400     # daily
+offset      = 75900     # 21:05; assumes midnight is UTC
+loop_period = 2419200   # 28 days
+flatten     = true
+
+[[sources]]
+name        = "Solar Data Obs, 0335 variant"
+abbrev      = "sdo_0335"
+remote      = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
+local       = "sdo"     # shared with sdo; files differ by suffix
+pathmaker   = { kind = "sdo", suffix = "_1024_0335.ogv" }
+period      = 86400
+offset      = 75900
+loop_period = 2419200
+flatten     = true
+
+[[sources]]
+name        = "GOES ABI_TrueColor"
+abbrev      = "goesabi"
+remote      = "ftp://ftp.nnvl.noaa.gov/GOES/ABI_TrueColor"
+local       = "abi_truecolor"
+pathmaker   = { kind = "goes-r" }
+period      = 3000      # was 5*60*10 in code, marked "eh?"
+loop_period = 86400     # 24 hours

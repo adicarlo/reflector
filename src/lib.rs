@@ -1,5 +1,5 @@
 pub mod config;
-pub use config::{Config, LoopCount, SourceConfig, SourceSearchError};
+pub use config::{Config, ConfigError, LoopCount, SourceConfig, SourceConfigs};
 pub mod mirror;
 pub use mirror::{Mirror, MirrorError, MirrorStatus, StatusError};
 pub mod capture;
@@ -13,7 +13,7 @@ pub use time_range::{StandardTimeRange, TimeRange, TimeRangeError};
 pub mod time_list;
 pub use time_list::TimeList;
 pub mod pathmaker;
-pub use pathmaker::{PathMaker, PathMakerError};
+pub use pathmaker::{PathMaker, PathMakerConfig, PathMakerError};
 pub mod store;
 pub use store::{FileList, FileStore, StoreError, StoreGetError};
 pub mod remote;

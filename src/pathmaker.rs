@@ -1,7 +1,7 @@
 pub mod error;
 pub use error::PathMakerError::{self, *};
 pub mod new;
-pub use new::new;
+pub use new::{new, PathMakerConfig};
 pub mod sdo;
 pub use sdo::Sdo;
 pub mod goes_r;

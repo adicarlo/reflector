@@ -1,10 +1,14 @@
-//! Mirror configuration.
+//! Mirror configuration, read from a TOML file.
 
+use crate::pathmaker::PathMakerConfig;
 use log::{info, warn};
 use serde::Deserialize;
-use std::default::Default;
-use std::env::Args;
+use std::collections::HashSet;
+use std::env::{self, Args};
 use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 #[derive(Debug, Deserialize)]
@@ -48,13 +52,61 @@ impl From<&LoopCount> for u32 {
     }
 }
 
-// note: be sure to update ../test/config.rs, specifically the serialized TOML representation,
-// if anything other than field order changes
-#[derive(Debug, Deserialize, Default)]
+// note: be sure to update ../tests/config.rs and config.example.toml
+// if fields change
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
+    /// base directory for sources whose `local` is relative
+    pub store_root: Option<PathBuf>,
     pub sources: SourceConfigs,
+    #[serde(default)]
     pub verbose: bool,
+    #[serde(default)]
     pub loops: LoopCount,
+    /// stop after this many download attempts, across all sources; for debugging
+    pub max_downloads: Option<usize>,
+}
+
+impl Config {
+    /// where to look for a config file, in order, absent `-c FILE`
+    pub fn search_path() -> Vec<PathBuf> {
+        let mut paths = vec![];
+        let xdg = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+        if let Some(d) = xdg {
+            paths.push(d.join("reflector/config.toml"));
+        }
+        paths.push(PathBuf::from("/etc/reflector/config.toml"));
+        paths
+    }
+
+    /// the first existing file in `search_path()`
+    pub fn find() -> Result<PathBuf, ConfigError> {
+        let paths = Self::search_path();
+        if let Some(p) = paths.iter().find(|p| p.is_file()) {
+            return Ok(p.clone());
+        }
+        Err(ConfigError::NoConfigFile(paths))
+    }
+
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let s = fs::read_to_string(path).map_err(|e| ConfigError::Read(path.to_path_buf(), e))?;
+        Self::from_str(&s).map_err(|e| ConfigError::InFile(path.to_path_buf(), Box::new(e)))
+    }
+
+    /// join relative source `local` dirs onto `store_root`
+    fn resolve_locals(&mut self) {
+        if let Some(root) = &self.store_root {
+            for src in self.sources.0.iter_mut() {
+                if Path::new(&src.local).is_relative() {
+                    src.local = root.join(&src.local).display().to_string();
+                }
+            }
+        }
+    }
 }
 
 impl fmt::Display for Config {
@@ -71,27 +123,27 @@ impl fmt::Display for Config {
     }
 }
 
+/// parse TOML text, resolve relative paths, and validate
 impl FromStr for Config {
-    type Err = SourceSearchError;
+    type Err = ConfigError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match SourceConfig::from_str(s) {
-            Ok(sc) => Ok(Self {
-                sources: SourceConfigs::new(sc),
-                ..Default::default()
-            }),
-            Err(e) => Err(e),
-        }
+        let mut cfg: Config = toml::from_str(s).map_err(ConfigError::Parse)?;
+        cfg.resolve_locals();
+        cfg.sources.check_unique()?;
+        Ok(cfg)
     }
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceConfig {
     pub name: String,
     pub abbrev: String,
     pub remote: String,
+    /// local store dir; relative paths are joined onto `Config::store_root`
     pub local: String,
-    pub pathmaker: String,
+    pub pathmaker: PathMakerConfig,
     /// period between captures, in seconds
     pub period: u64,
     /// seconds after midnight to offset all times
@@ -99,71 +151,6 @@ pub struct SourceConfig {
     /// loop periods, in seconds
     pub loop_period: Option<u64>,
     pub flatten: Option<bool>,
-}
-
-impl SourceConfig {
-    pub fn sdo() -> Self {
-        Self {
-            name: "Solar Data Observatory".to_string(),
-            abbrev: "sdo".to_string(),
-            remote: "https://sdo.gsfc.nasa.gov/assets/img/dailymov".to_string(),
-            local: "/net/sopa/scratch/sat/sdo".to_string(),
-            pathmaker: "SDO _1024_0094.ogv".to_string(),
-            flatten: Some(true),
-            period: 24 * 60 * 60, // 24 hours, expressed as seconds
-            offset: Some((21 * 60 * 60) + (5 * 60)), // 21:05 -- this would work if midnight was defined at UTC
-            // offset: Some((23 * 60 * 60) + (5 * 60)), // 21:05 + TZ is more than 24, get as close as possible gah
-            loop_period: Some(24 * 60 * 60 * 28), // 28 days
-        }
-    }
-
-    pub fn sdo_0335() -> Self {
-        let mut s = Self::sdo();
-        s.name = "Solar Data Obs, 0335 variant".to_string();
-        s.pathmaker = "SDO _1024_0335.ogv".to_string();
-        s.abbrev = "sdo_0335".to_string();
-        s
-    }
-
-    pub fn goes_abi() -> Self {
-        Self {
-            name: "GOES ABI_TrueColor".to_string(),
-            abbrev: "goesabi".to_string(),
-            remote: "ftp://ftp.nnvl.noaa.gov/GOES/ABI_TrueColor".to_string(),
-            local: "/net/sopa/scratch/sat/abi_truecolor".to_string(),
-            pathmaker: "GOES-R".to_string(),
-            flatten: None,
-            period: 5 * 60 * 10, // eh?
-            offset: None,
-            loop_period: Some(24 * 60 * 60), // 24 hours
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum SourceSearchError {
-    NotImplemented,
-    NoMatchForName(String),
-    EmptyName,
-}
-
-impl FromStr for SourceConfig {
-    type Err = SourceSearchError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.is_empty() {
-            return Err(SourceSearchError::EmptyName);
-        }
-
-        for src in SourceConfigs::default() {
-            // FIXME: lowercase too?
-            if src.name == s || src.abbrev == s {
-                return Ok(src);
-            }
-        }
-
-        Err(SourceSearchError::NoMatchForName(s.to_string()))
-    }
 }
 
 impl fmt::Display for SourceConfig {
@@ -176,7 +163,7 @@ impl fmt::Display for SourceConfig {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct SourceConfigs(Vec<SourceConfig>);
 
 impl SourceConfigs {
@@ -203,15 +190,25 @@ impl SourceConfigs {
     pub fn inner(&self) -> Vec<SourceConfig> {
         self.0.clone()
     }
-}
 
-impl Default for SourceConfigs {
-    fn default() -> Self {
-        Self(vec![
-            SourceConfig::sdo(),
-            SourceConfig::sdo_0335(),
-            SourceConfig::goes_abi(),
-        ])
+    /// look up a source by name or abbrev
+    pub fn find(&self, s: &str) -> Option<&SourceConfig> {
+        // FIXME: lowercase too?
+        self.0.iter().find(|c| c.name == s || c.abbrev == s)
+    }
+
+    fn check_unique(&self) -> Result<(), ConfigError> {
+        let mut names = HashSet::new();
+        let mut abbrevs = HashSet::new();
+        for s in &self.0 {
+            if !names.insert(&s.name) {
+                return Err(ConfigError::DuplicateSource(s.name.clone()));
+            }
+            if !abbrevs.insert(&s.abbrev) {
+                return Err(ConfigError::DuplicateSource(s.abbrev.clone()));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -225,55 +222,91 @@ impl IntoIterator for SourceConfigs {
 }
 
 #[derive(Debug)]
-pub enum ConfigArgsError {
-    NotImplemented,
+pub enum ConfigError {
+    NoConfigFile(Vec<PathBuf>),
+    Read(PathBuf, io::Error),
+    Parse(toml::de::Error),
+    InFile(PathBuf, Box<ConfigError>),
+    DuplicateSource(String),
     UnknownSource(String),
-    NoSourcesFound,
     UnknownFlag(char),
     UnknownOption(String),
+    MissingArgument(char),
+    BadArgument(char, String),
 }
 
-/// a very naive command line argument processor
+/// A very naive command line argument processor.  Loads the config file
+/// (`-c FILE`, else the first of `Config::search_path()`), then narrows
+/// to any sources named on the command line; none named means all.
+///
+/// Flags: `-v` verbose, `-l` one more loop (repeatable), `-c FILE`,
+/// `-n N` stop after N download attempts.
 impl TryFrom<Args> for Config {
-    type Error = ConfigArgsError;
+    type Error = ConfigError;
 
     fn try_from(args: Args) -> Result<Self, Self::Error> {
-        let mut c = Config::default();
-        match args.len() {
-            1 => Ok(c),
-            _ => {
-                let mut sources = SourceConfigs::empty();
-                for a in args.skip(1) {
-                    if a.starts_with('-') {
-                        match a.chars().nth(1) {
-                            Some('v') => c.verbose = true,
-                            Some('l') => c.loops.incr(),
-                            Some(x) => return Err(ConfigArgsError::UnknownFlag(x)),
-                            _ => return Err(ConfigArgsError::UnknownOption(a)),
-                        };
-                    } else {
-                        match SourceConfig::from_str(&a) {
-                            Ok(s) => {
-                                info!("matched on {}", a);
-                                sources.push(s);
-                            }
-                            Err(e) => {
-                                warn!("no matches for {}: {:?}", a, e);
-                                return Err(ConfigArgsError::UnknownSource(a));
-                            }
-                        }
-                    }
-                }
+        let mut path = None;
+        let mut verbose = false;
+        let mut extra_loops = 0;
+        let mut max_downloads = None;
+        let mut names = vec![];
 
-                let l = sources.clone().len();
-                c.sources = sources;
-                if l > 0 {
-                    Ok(c)
-                } else {
-                    Err(ConfigArgsError::NoSourcesFound)
+        let mut args = args.skip(1);
+        while let Some(a) = args.next() {
+            if a.starts_with('-') {
+                match a.chars().nth(1) {
+                    Some('v') => verbose = true,
+                    Some('l') => extra_loops += 1,
+                    Some('c') => match args.next() {
+                        Some(p) => path = Some(PathBuf::from(p)),
+                        None => return Err(ConfigError::MissingArgument('c')),
+                    },
+                    Some('n') => match args.next() {
+                        Some(n) => match n.parse::<usize>() {
+                            Ok(n) => max_downloads = Some(n),
+                            Err(_) => return Err(ConfigError::BadArgument('n', n)),
+                        },
+                        None => return Err(ConfigError::MissingArgument('n')),
+                    },
+                    Some(x) => return Err(ConfigError::UnknownFlag(x)),
+                    None => return Err(ConfigError::UnknownOption(a)),
                 }
+            } else {
+                names.push(a);
             }
         }
+
+        let path = match path {
+            Some(p) => p,
+            None => Config::find()?,
+        };
+        info!("loading config {}", path.display());
+        let mut c = Config::load(&path)?;
+        c.verbose |= verbose;
+        for _ in 0..extra_loops {
+            c.loops.incr();
+        }
+        if max_downloads.is_some() {
+            c.max_downloads = max_downloads;
+        }
+
+        if !names.is_empty() {
+            let mut sources = SourceConfigs::empty();
+            for n in names {
+                match c.sources.find(&n) {
+                    Some(s) => {
+                        info!("matched on {}", n);
+                        sources.push(s.clone());
+                    }
+                    None => {
+                        warn!("no matches for {}", n);
+                        return Err(ConfigError::UnknownSource(n));
+                    }
+                }
+            }
+            c.sources = sources;
+        }
+        Ok(c)
     }
 }
 
@@ -282,30 +315,74 @@ mod tests {
     use super::*;
     use crate::mirror::Mirror;
     use crate::{display_duration, display_systime, CaptureMissing, StandardTimeRange, TimeRange};
-    use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
 
+    const SOURCE: &str = r#"
+[[sources]]
+name      = "Solar Data Observatory"
+abbrev    = "sdo"
+remote    = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
+local     = "sdo"
+pathmaker = { kind = "sdo", suffix = "_1024_0094.ogv" }
+period    = 86400
+"#;
+
     #[test]
-    fn from_str() {
-        Config::from_str("Solar Data Observatory").unwrap();
-        Config::from_str("sdo").unwrap();
-        // Config::from_str("SDO").unwrap();
+    fn store_root_and_find() {
+        let c = Config::from_str(&format!("store_root = \"/srv/sat\"\n{SOURCE}")).unwrap();
+        let s = c.sources.find("sdo").unwrap();
+        assert_eq!(s.local, "/srv/sat/sdo");
+        assert_eq!(
+            s.pathmaker,
+            PathMakerConfig::Sdo {
+                suffix: "_1024_0094.ogv".to_string()
+            }
+        );
+        assert!(c.sources.find("Solar Data Observatory").is_some());
+        assert!(c.sources.find("nope").is_none());
+        assert_eq!(u32::from(&c.loops), 1);
+        assert!(c.max_downloads.is_none());
+
+        // no store_root: relative stays relative
+        let c = Config::from_str(SOURCE).unwrap();
+        assert_eq!(c.sources.find("sdo").unwrap().local, "sdo");
     }
 
-    // FIXME: isn't there a type-driven way to ensure unique strings?
-    // this test is a workaround
     #[test]
-    fn sourceconfig_uniqueness() {
-        let mut names = HashSet::new();
-        let mut abbrevs = HashSet::new();
-        for s in SourceConfigs::default() {
-            assert!(names.insert(s.name.clone()), "duplicate name '{}'", s.name);
+    fn duplicate_sources_rejected() {
+        let s = format!("{SOURCE}{SOURCE}");
+        assert!(matches!(
+            Config::from_str(&s),
+            Err(ConfigError::DuplicateSource(_))
+        ));
+    }
+
+    #[test]
+    fn bad_pathmakers_rejected() {
+        for pm in [
+            r#"{ kind = "sdo" }"#,
+            r#"{ kind = "nope" }"#,
+            r#""SDO _1024_0094.ogv""#,
+        ] {
+            let s = SOURCE.replace(
+                r#"{ kind = "sdo", suffix = "_1024_0094.ogv" }"#,
+                pm,
+            );
             assert!(
-                abbrevs.insert(s.abbrev.clone()),
-                "duplicate abbrev '{}'",
-                s.abbrev
+                matches!(Config::from_str(&s), Err(ConfigError::Parse(_))),
+                "pathmaker {pm} should not parse"
             );
         }
+    }
+
+    /// a source from the installed config file, for the network tests
+    fn configured(abbrev: &str) -> SourceConfig {
+        let p = Config::find().expect("network tests need a config file");
+        let c = Config::load(&p).unwrap();
+        c.sources
+            .find(abbrev)
+            .unwrap_or_else(|| panic!("no source '{abbrev}' in {}", p.display()))
+            .clone()
     }
 
     fn assert_valid_mirror(m: &Mirror) {
@@ -375,7 +452,7 @@ mod tests {
     #[test]
     #[ignore]
     fn sdo_mirror() {
-        let s = SourceConfig::sdo();
+        let s = configured("sdo");
         let mut m = Mirror::try_from(s).unwrap();
         assert_valid_mirror(&m);
 
@@ -392,7 +469,7 @@ mod tests {
     #[test]
     #[ignore]
     fn sdo_capturelist() {
-        let m = Mirror::try_from(SourceConfig::sdo()).unwrap();
+        let m = Mirror::try_from(configured("sdo")).unwrap();
         let c = m.loop_captures();
         // this mirror uses 24 hours per capture with a 28 day loop period
         assert_eq!(28, c.len_all());
@@ -423,7 +500,7 @@ mod tests {
     #[test]
     #[ignore]
     fn abi_truecolor() {
-        let s = SourceConfig::goes_abi();
+        let s = configured("goesabi");
         let mut m = Mirror::try_from(s).unwrap();
         assert_valid_mirror(&m);
 

@@ -19,7 +19,10 @@ struct GetMirrorResult {
     captures: Option<CaptureList>,
 }
 
-fn get_mirror(mut m: Mirror) -> Result<GetMirrorResult, GetMirrorError> {
+fn get_mirror(
+    mut m: Mirror,
+    budget: &mut Option<usize>,
+) -> Result<GetMirrorResult, GetMirrorError> {
     match m.status() {
         Ok(s) => {
             let do_get = match s {
@@ -30,7 +33,7 @@ fn get_mirror(mut m: Mirror) -> Result<GetMirrorResult, GetMirrorError> {
             };
             if do_get {
                 println!("fetching mirror {}", m.name);
-                match m.fill_loop() {
+                match m.fill_loop(budget) {
                     Ok(l) => Ok(GetMirrorResult { captures: Some(l) }),
                     Err(e) => Err(RealGetError(e)),
                 }
@@ -51,12 +54,17 @@ fn get_mirror(mut m: Mirror) -> Result<GetMirrorResult, GetMirrorError> {
 fn main() {
     std_logger::Config::logfmt().init();
     let cfg = Config::try_from(env::args()).expect("error with args");
+    let mut budget = cfg.max_downloads;
     for src in cfg.sources {
+        if budget == Some(0) {
+            println!("download limit reached, stopping");
+            break;
+        }
         debug!("{:#?}", src);
         match Mirror::new(src) {
             Ok(m) => {
                 info!("got mirror {m}");
-                match get_mirror(m) {
+                match get_mirror(m, &mut budget) {
                     Ok(r) if r.captures.is_none() => {
                         println!("no captures in our loop period");
                     }

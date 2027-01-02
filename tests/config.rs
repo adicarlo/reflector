@@ -1,29 +1,11 @@
 use reflector::Config;
-
-fn basic_toml() -> &'static str {
-    r#"
-verbose = false
-loops = 1
-[[sources]]
-name      = "Solar Data Observatory"
-abbrev    = "sdo"
-remote	  = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
-pathmaker = "SDO"
-local     = "/tmp"
-period    = 86400
-flatten   = true
-
-[[sources]]
-name      = "GOES ABI_TrueColor"
-abbrev    = "goesabi"
-remote    = "ftp://ftp.nnvl.noaa.gov/GOES/ABI_TrueColor"
-pathmaker = "GOES"
-local     = "/tmp"
-period    = 600
-    "#
-}
+use std::path::Path;
 
 #[test]
-fn test_basic_toml() {
-    let _basic: Config = toml::from_str(basic_toml()).unwrap();
+fn example_config_parses() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("config.example.toml");
+    let c = Config::load(&p).unwrap();
+    assert!(!c.sources.is_empty());
+    let sdo = c.sources.find("sdo").unwrap();
+    assert!(Path::new(&sdo.local).is_absolute(), "local joined onto store_root");
 }
