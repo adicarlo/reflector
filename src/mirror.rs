@@ -13,7 +13,6 @@ use url::Url;
 pub enum MirrorError {
     InvalidURL(url::ParseError),
     InvalidStore(StoreError),
-    InvalidPathMaker(PathMakerError),
     InvalidRemote(RCFactoryError),
 }
 use MirrorError::*;
@@ -77,10 +76,6 @@ impl Mirror {
         let sourceconfig = cfg.clone();
         let period = time::Duration::from_secs(cfg.period);
         let pathmaker = pathmaker::new(&cfg.pathmaker);
-        if let Err(e) = pathmaker {
-            return Err(InvalidPathMaker(e));
-        }
-        let pathmaker = pathmaker.unwrap();
 
         let remote = Url::parse(&cfg.remote);
         if let Err(e) = remote {
@@ -94,7 +89,7 @@ impl Mirror {
         }
         let remote_client = remote_client.unwrap();
 
-        let p2 = pathmaker::new(&cfg.pathmaker).unwrap();
+        let p2 = pathmaker::new(&cfg.pathmaker);
         let local = FileStore::new(&cfg.local, p2);
         if let Err(e) = local {
             return Err(InvalidStore(e));
@@ -259,13 +254,27 @@ impl Mirror {
         self.captures_in_range(&self.loop_range())
     }
 
-    pub fn fill_captures(&mut self, c: CaptureList) -> Result<CaptureList, GetError> {
+    /// Fetch missing captures.  `budget`, if set, caps download attempts
+    /// and is decremented per attempt; once it hits 0 the rest stay missing.
+    pub fn fill_captures(
+        &mut self,
+        c: CaptureList,
+        budget: &mut Option<usize>,
+    ) -> Result<CaptureList, GetError> {
         let mut new = CaptureList::empty();
         // let mut errs = vec![GetError];
         new.list = c.list;
         let mut missing = c.missing.clone();
         let mut err: Option<GetError> = None;
         while let Some(m) = missing.pop_back() {
+            match budget {
+                Some(0) => {
+                    new.push_missing(m);
+                    continue;
+                }
+                Some(n) => *n -= 1,
+                None => (),
+            }
             info!("attempting to fill missing {}", m.resource);
             match self.get_missing(&m) {
                 Ok(g) => {
@@ -291,8 +300,8 @@ impl Mirror {
         }
     }
 
-    pub fn fill_loop(&mut self) -> Result<CaptureList, GetError> {
-        self.fill_captures(self.loop_captures())
+    pub fn fill_loop(&mut self, budget: &mut Option<usize>) -> Result<CaptureList, GetError> {
+        self.fill_captures(self.loop_captures(), budget)
     }
 
     pub fn latest_capture(&self) -> Option<Capture> {
@@ -351,7 +360,7 @@ mod tests {
             abbrev: "mock".to_string(),
             remote: srv.base_url(),
             local: fc.display().to_string(),
-            pathmaker: "identity".to_string(),
+            pathmaker: PathMakerConfig::Identity,
             flatten: None,
             period: 60 * 60, // once per hour
             offset: None,

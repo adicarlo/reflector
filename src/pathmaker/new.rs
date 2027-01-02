@@ -1,15 +1,20 @@
-use super::{GoesR, Identity, Sdo}; // trait objects
-use super::{NoNameErr, PathMaker, PathMakerError, UnknownName};
+use super::{GoesR, Identity, PathMaker, Sdo}; // trait objects
+use serde::Deserialize;
 
-pub fn new(s: &str) -> Result<Box<dyn PathMaker>, PathMakerError> {
-    // sort of an ugly pseudo space split argument system
-    // we should take a &str iterator as argument...
-    let mut args = s.split(' ');
-    match args.next() {
-        Some("SDO") => Ok(Box::<Sdo>::new(Sdo::new(args.next().unwrap()))),
-        Some("GOES-R") => Ok(Box::<GoesR>::default()),
-        Some("identity") => Ok(Box::<Identity>::default()),
-        Some("") => Err(NoNameErr),
-        _ => Err(UnknownName(s.to_string())),
+/// Which pathmaker a source uses, and its parameters.  In TOML:
+/// `pathmaker = { kind = "sdo", suffix = "_1024_0094.ogv" }`
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PathMakerConfig {
+    Sdo { suffix: String },
+    GoesR,
+    Identity,
+}
+
+pub fn new(cfg: &PathMakerConfig) -> Box<dyn PathMaker> {
+    match cfg {
+        PathMakerConfig::Sdo { suffix } => Box::new(Sdo::new(suffix)),
+        PathMakerConfig::GoesR => Box::<GoesR>::default(),
+        PathMakerConfig::Identity => Box::<Identity>::default(),
     }
 }

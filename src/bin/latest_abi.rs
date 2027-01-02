@@ -1,5 +1,5 @@
-use reflector::{Capture, Mirror, MirrorStatus, SourceConfig};
-// use std::env;
+use reflector::{Capture, Config, Mirror, MirrorStatus};
+use std::env;
 use std::process::exit;
 
 #[allow(dead_code)]
@@ -16,7 +16,12 @@ fn process_latest(_c: Capture) {
 }
 
 fn main() {
-    match Mirror::try_from(SourceConfig::goes_abi()) {
+    let cfg = Config::try_from(env::args()).expect("error with args");
+    let Some(src) = cfg.sources.find("goesabi") else {
+        eprintln!("no 'goesabi' source configured");
+        exit(1);
+    };
+    match Mirror::try_from(src.clone()) {
         Ok(mut m) => match m.status() {
             Ok(MirrorStatus::Full(_) | MirrorStatus::Partial(_)) => eprintln!("ok to proceed"),
             Ok(_) => eprintln!("probably cannot proceed erm"),

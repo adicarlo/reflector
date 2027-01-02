@@ -11,6 +11,42 @@ source -- has populated data.
 
 Currently, the reflector supports FTP and HTTP protocols.
 
+* Configuration
+
+Sources are defined in a TOML file, the first found of:
+ - =-c FILE=
+ - =$XDG_CONFIG_HOME/reflector/config.toml= (default =~/.config/...=)
+ - =/etc/reflector/config.toml=
+
+See =config.example.toml= for the annotated format.  A source's
+relative =local= dir is joined onto the top-level =store_root=.
+The pathmaker is a table naming its kind and any parameters:
+
+#+begin_example
+store_root = "/disk/scratch/sat"
+
+[[sources]]
+name        = "Solar Data Observatory"
+abbrev      = "sdo"
+remote      = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
+local       = "sdo"
+pathmaker   = { kind = "sdo", suffix = "_1024_0094.ogv" }
+period      = 86400
+offset      = 75900
+loop_period = 2419200
+flatten     = true
+#+end_example
+
+Pathmaker kinds: =sdo= (takes =suffix=), =goes-r=, =identity=.
+
+Command line: source names or abbrevs select among configured sources
+(none means all).  Flags:
+ - =-c FILE= config file
+ - =-v= verbose
+ - =-l= fill one more loop period; repeatable
+ - =-n N= stop after N download attempts, across all sources; for
+   debugging.  Also settable as =max_downloads= in the config.
+
 * Future expansion
 
 The following tools are planned:
@@ -83,19 +119,7 @@ factories.  Use a trait.
 We want to capture
 https://sdo.gsfc.nasa.gov/assets/img/dailymov/2023/02/20/20230220_1024_0094.ogv
 
-Once per day.
-
-A possible TOML file:
-
-#+begin_example
-[[source]]
-name      = "Solar Data Observatory"
-remote	  = "https://sdo.gsfc.nasa.gov/assets/img/dailymov"
-local     = "/home/adam/tmp/sat/sdo"
-pathmaker = "SDO"
-freq      = "Daily"
-flatten   = true
-#+end_example
+Once per day.  See [[*Configuration]] for how that source is configured.
 
 * Oscillation of the mirror
 
